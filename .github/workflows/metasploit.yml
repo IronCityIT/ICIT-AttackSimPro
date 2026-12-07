@@ -168,7 +168,7 @@ jobs:
       services: ${{ steps.nmap.outputs.services }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Create working directories
         run: |
@@ -201,7 +201,7 @@ jobs:
           cat results/recon/nmap-services.txt
 
       - name: Upload Recon Results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: recon-results-${{ env.SCAN_ID }}
           path: results/recon/
@@ -219,7 +219,7 @@ jobs:
       vulns_found: ${{ steps.msf-aux.outputs.vulns_found }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Create directories
         run: mkdir -p results/vulns results/logs
@@ -371,7 +371,7 @@ jobs:
           cat results/vulns/summary.md
 
       - name: Upload Vulnerability Results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vuln-results-${{ env.SCAN_ID }}
           path: results/vulns/
@@ -387,7 +387,7 @@ jobs:
     if: ${{ github.event.inputs.exploit_mode == 'controlled_exploit' }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Create directories
         run: mkdir -p results/exploits results/loot results/logs
@@ -543,7 +543,7 @@ jobs:
           cat results/exploits/report.md
 
       - name: Upload Exploitation Results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: exploit-results-${{ env.SCAN_ID }}
           path: results/exploits/
@@ -559,7 +559,7 @@ jobs:
     if: always()
     steps:
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: all-results/
 
@@ -619,7 +619,7 @@ jobs:
           cat final-report/ATTACKSIM-PRO-REPORT.md
 
       - name: Upload Final Report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: final-report-${{ env.SCAN_ID }}
           path: final-report/
