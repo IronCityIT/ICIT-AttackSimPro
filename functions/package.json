@@ -1,12 +1,17 @@
 {
   "name": "attacksimpro-functions",
   "description": "Iron City AttackSimPro Cloud Functions (storeScanResults ingest)",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "engines": { "node": "20" },
+  "engines": {
+    "node": "20"
+  },
   "main": "index.js",
   "scripts": {
-    "lint": "echo \"no lint configured\" && exit 0",
+    "lint": "node --check index.js && node --check handler.js && node --check local-server.js && node --check server.js && node --check store/mariadb-store.js && node --check store/select-store.js && node --check store/http-ingest.js && node --check store/scan-repository.js && node --check store/read-api.js",
+    "test": "node --test",
+    "start:local": "node local-server.js",
+    "smoke": "bash ../scripts/smoke.sh",
     "deploy": "echo \"Deploy runs in .github/workflows/deploy-functions.yml\" && exit 1"
   },
   "dependencies": {
