@@ -59,21 +59,28 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # Inputs reach run: scripts only through env: and are read as quoted
+      # shell variables, never as ${{ }} pasted into the script.
       - name: Validate inputs
+        env:
+          TARGET_URL: ${{ github.event.inputs.target_url }}
+          LOGIN_URL: ${{ github.event.inputs.login_url }}
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
+          CLIENT_ID: ${{ github.event.inputs.client_id }}
         run: |
-          if [ -z "${{ github.event.inputs.target_url }}" ]; then
+          if [ -z "$TARGET_URL" ]; then
             echo "❌ ERROR: target_url is required"
             exit 1
           fi
-          if [ -z "${{ github.event.inputs.login_url }}" ]; then
+          if [ -z "$LOGIN_URL" ]; then
             echo "❌ ERROR: login_url is required"
             exit 1
           fi
-          if [ -z "${{ github.event.inputs.scan_id }}" ]; then
+          if [ -z "$SCAN_ID" ]; then
             echo "❌ ERROR: scan_id is required"
             exit 1
           fi
-          if [ -z "${{ github.event.inputs.client_id }}" ]; then
+          if [ -z "$CLIENT_ID" ]; then
             echo "❌ ERROR: client_id is required for authenticated scans"
             exit 1
           fi
@@ -86,11 +93,13 @@ jobs:
           # e.g., SCAN_CREDS_ACME_USER and SCAN_CREDS_ACME_PASS
           CLIENT_USER_VAR: SCAN_CREDS_${{ github.event.inputs.client_id }}_USER
           CLIENT_PASS_VAR: SCAN_CREDS_${{ github.event.inputs.client_id }}_PASS
+          CLIENT_ID: ${{ github.event.inputs.client_id }}
         run: |
           # Check if credentials exist (we'll use dynamic secret lookup)
-          echo "Looking for credentials for client: ${{ github.event.inputs.client_id }}"
-          echo "Expected secrets: SCAN_CREDS_${{ github.event.inputs.client_id }}_USER"
-          echo "                  SCAN_CREDS_${{ github.event.inputs.client_id }}_PASS"
+          # Only secret *names* are printed here, never secret values.
+          echo "Looking for credentials for client: $CLIENT_ID"
+          echo "Expected secrets: $CLIENT_USER_VAR"
+          echo "                  $CLIENT_PASS_VAR"
           echo ""
           echo "⚠️  Note: Credentials must be pre-configured in GitHub Secrets"
 
@@ -102,6 +111,11 @@ jobs:
           chmod 777 zap-config
 
       - name: Purple Team Notification - Authenticated Scan Starting
+        env:
+          TARGET_URL: ${{ github.event.inputs.target_url }}
+          LOGIN_URL: ${{ github.event.inputs.login_url }}
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
+          CLIENT_ID: ${{ github.event.inputs.client_id }}
         run: |
           echo "🟠 =============================================="
           echo "🟠 AUTHENTICATED SECURITY SCAN STARTING"
@@ -109,10 +123,10 @@ jobs:
           echo ""
           echo "📋 Scan Details:"
           echo "   Type: ZAP Authenticated Scan"
-          echo "   Target: ${{ github.event.inputs.target_url }}"
-          echo "   Login URL: ${{ github.event.inputs.login_url }}"
-          echo "   Client: ${{ github.event.inputs.client_id }}"
-          echo "   Scan ID: ${{ github.event.inputs.scan_id }}"
+          echo "   Target: $TARGET_URL"
+          echo "   Login URL: $LOGIN_URL"
+          echo "   Client: $CLIENT_ID"
+          echo "   Scan ID: $SCAN_ID"
           echo "   Timestamp: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
           echo ""
           echo "🔐 This scan will authenticate and test protected areas."
@@ -131,16 +145,24 @@ jobs:
         env:
           SCAN_USERNAME: ${{ secrets[format('SCAN_CREDS_{0}_USER', github.event.inputs.client_id)] }}
           SCAN_PASSWORD: ${{ secrets[format('SCAN_CREDS_{0}_PASS', github.event.inputs.client_id)] }}
+          TARGET_URL: ${{ github.event.inputs.target_url }}
+          LOGIN_URL: ${{ github.event.inputs.login_url }}
+          CLIENT_ID: ${{ github.event.inputs.client_id }}
+          USERNAME_FIELD: ${{ github.event.inputs.username_field }}
+          PASSWORD_FIELD: ${{ github.event.inputs.password_field }}
+          LOGGED_IN_INDICATOR: ${{ github.event.inputs.logged_in_indicator }}
         run: |
-          # Create ZAP context file for form-based authentication
+          # Create ZAP context file for form-based authentication.
+          # Inputs arrive as env vars: the heredoc expands ${VAR} but never
+          # re-evaluates the expanded value, so $(...) in an input stays text.
           cat > zap-config/auth-context.context <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <configuration>
             <context>
               <name>AuthContext</name>
-              <desc>Authentication context for ${{ github.event.inputs.client_id }}</desc>
+              <desc>Authentication context for ${CLIENT_ID}</desc>
               <inscope>true</inscope>
-              <incregexes>${{ github.event.inputs.target_url }}.*</incregexes>
+              <incregexes>${TARGET_URL}.*</incregexes>
               <tech>
                 <include>Db</include>
                 <include>Db.CouchDB</include>
@@ -188,10 +210,10 @@ jobs:
               </postparser>
               <authentication>
                 <type>2</type>
-                <loggedin>${{ github.event.inputs.logged_in_indicator }}</loggedin>
+                <loggedin>${LOGGED_IN_INDICATOR}</loggedin>
                 <form>
-                  <loginurl>${{ github.event.inputs.login_url }}</loginurl>
-                  <loginbody>${{ github.event.inputs.username_field }}={%username%}&amp;${{ github.event.inputs.password_field }}={%password%}</loginbody>
+                  <loginurl>${LOGIN_URL}</loginurl>
+                  <loginbody>${USERNAME_FIELD}={%username%}&amp;${PASSWORD_FIELD}={%password%}</loginbody>
                 </form>
               </authentication>
               <users>
@@ -213,6 +235,12 @@ jobs:
         env:
           SCAN_USERNAME: ${{ secrets[format('SCAN_CREDS_{0}_USER', github.event.inputs.client_id)] }}
           SCAN_PASSWORD: ${{ secrets[format('SCAN_CREDS_{0}_PASS', github.event.inputs.client_id)] }}
+          TARGET_URL: ${{ github.event.inputs.target_url }}
+          LOGIN_URL: ${{ github.event.inputs.login_url }}
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
+          USERNAME_FIELD: ${{ github.event.inputs.username_field }}
+          PASSWORD_FIELD: ${{ github.event.inputs.password_field }}
+          LOGGED_IN_INDICATOR: ${{ github.event.inputs.logged_in_indicator }}
         run: |
           cat > zap-config/auth-scan.yaml <<EOF
           ---
@@ -220,17 +248,17 @@ jobs:
             contexts:
               - name: "AuthContext"
                 urls:
-                  - "${{ github.event.inputs.target_url }}"
+                  - "${TARGET_URL}"
                 includePaths:
-                  - "${{ github.event.inputs.target_url }}.*"
+                  - "${TARGET_URL}.*"
                 authentication:
                   method: "form"
                   parameters:
-                    loginUrl: "${{ github.event.inputs.login_url }}"
-                    loginRequestData: "${{ github.event.inputs.username_field }}={%username%}&${{ github.event.inputs.password_field }}={%password%}"
+                    loginUrl: "${LOGIN_URL}"
+                    loginRequestData: "${USERNAME_FIELD}={%username%}&${PASSWORD_FIELD}={%password%}"
                   verification:
                     method: "response"
-                    loggedInRegex: "${{ github.event.inputs.logged_in_indicator }}"
+                    loggedInRegex: "${LOGGED_IN_INDICATOR}"
                 users:
                   - name: "testuser"
                     credentials:
@@ -246,7 +274,7 @@ jobs:
               parameters:
                 context: "AuthContext"
                 user: "testuser"
-                url: "${{ github.event.inputs.target_url }}"
+                url: "${TARGET_URL}"
                 maxDuration: 10
                 maxDepth: 5
                 maxChildren: 10
@@ -255,7 +283,7 @@ jobs:
               parameters:
                 context: "AuthContext"
                 user: "testuser"
-                url: "${{ github.event.inputs.target_url }}"
+                url: "${TARGET_URL}"
                 maxDuration: 10
                 maxCrawlDepth: 5
                 numberOfBrowsers: 2
@@ -276,13 +304,13 @@ jobs:
               parameters:
                 template: "traditional-html"
                 reportDir: "/zap/wrk"
-                reportFile: "zap-auth-${{ github.event.inputs.scan_id }}"
+                reportFile: "zap-auth-${SCAN_ID}"
 
             - type: report
               parameters:
                 template: "traditional-json"
                 reportDir: "/zap/wrk"
-                reportFile: "zap-auth-${{ github.event.inputs.scan_id }}"
+                reportFile: "zap-auth-${SCAN_ID}"
           EOF
           
           echo "✅ Automation config created"
@@ -304,25 +332,30 @@ jobs:
 
       - name: Fallback to basic auth scan
         if: failure()
+        env:
+          TARGET_URL: ${{ github.event.inputs.target_url }}
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
         run: |
           echo "Automation framework failed, trying basic auth approach..."
-          
+
           # Simpler approach using curl to get session, then scan
           docker run -v $(pwd)/zap-reports:/zap/wrk/:rw \
             -t ghcr.io/zaproxy/zaproxy:stable \
             zap-baseline.py \
-            -t ${{ github.event.inputs.target_url }} \
-            -r zap-auth-${{ github.event.inputs.scan_id }}.html \
-            -J zap-auth-${{ github.event.inputs.scan_id }}.json \
+            -t "$TARGET_URL" \
+            -r "zap-auth-${SCAN_ID}.html" \
+            -J "zap-auth-${SCAN_ID}.json" \
             -I || true
 
       - name: Verify reports generated
+        env:
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
         run: |
           echo "Checking for generated reports..."
           ls -lh zap-reports/
-          
+
           # Check for any report file
-          if ls zap-reports/zap-auth-${{ github.event.inputs.scan_id }}* 1>/dev/null 2>&1; then
+          if ls "zap-reports/zap-auth-${SCAN_ID}"* 1>/dev/null 2>&1; then
             echo "✅ Reports generated successfully"
           else
             echo "⚠️ Reports may not have been generated"
@@ -330,8 +363,10 @@ jobs:
 
       - name: Parse scan results
         id: parse
+        env:
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
         run: |
-          JSON_FILE=$(ls zap-reports/zap-auth-${{ github.event.inputs.scan_id }}*.json 2>/dev/null | head -1)
+          JSON_FILE=$(ls "zap-reports/zap-auth-${SCAN_ID}"*.json 2>/dev/null | head -1)
           
           if [ -f "$JSON_FILE" ]; then
             HIGH=$(jq '[.site[].alerts[] | select(.riskdesc | startswith("High"))] | length' "$JSON_FILE" 2>/dev/null || echo "0")
@@ -372,6 +407,10 @@ jobs:
           retention-days: 90
 
       - name: Purple Team Notification - Authenticated Scan Complete
+        env:
+          TARGET_URL: ${{ github.event.inputs.target_url }}
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
+          CLIENT_ID: ${{ github.event.inputs.client_id }}
         run: |
           echo ""
           echo "🟠 =============================================="
@@ -379,9 +418,9 @@ jobs:
           echo "🟠 =============================================="
           echo ""
           echo "📋 Summary:"
-          echo "   Scan ID: ${{ github.event.inputs.scan_id }}"
-          echo "   Target: ${{ github.event.inputs.target_url }}"
-          echo "   Client: ${{ github.event.inputs.client_id }}"
+          echo "   Scan ID: $SCAN_ID"
+          echo "   Target: $TARGET_URL"
+          echo "   Client: $CLIENT_ID"
           echo "   Completed: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
           echo ""
           echo "📁 Reports available in workflow artifacts"
