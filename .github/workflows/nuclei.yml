@@ -55,6 +55,8 @@ jobs:
         env:
           TARGET_URL: ${{ github.event.inputs.target_url }}
           SCAN_ID: ${{ github.event.inputs.scan_id }}
+          CLIENT_ID: ${{ github.event.inputs.client_id }}
+          SEVERITY: ${{ github.event.inputs.severity }}
         run: |
           if [ -z "${TARGET_URL:-}" ]; then
             echo "::error::target_url is required"
@@ -74,12 +76,17 @@ jobs:
           fi
           
           echo "✅ Inputs validated"
-          echo "   Target: $TARGET"
-          echo "   Scan ID: ${{ github.event.inputs.scan_id }}"
-          echo "   Client: ${{ github.event.inputs.client_id }}"
-          echo "   Severity: ${{ github.event.inputs.severity }}"
+          echo "   Target: $TARGET_URL"
+          echo "   Scan ID: $SCAN_ID"
+          echo "   Client: $CLIENT_ID"
+          echo "   Severity: $SEVERITY"
 
       - name: Purple Team Notification - Scan Starting
+        env:
+          TARGET_URL: ${{ github.event.inputs.target_url }}
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
+          CLIENT_ID: ${{ github.event.inputs.client_id }}
+          SEVERITY: ${{ github.event.inputs.severity }}
         run: |
           echo "🟢 =============================================="
           echo "🟢 NUCLEI VULNERABILITY SCAN STARTING"
@@ -87,10 +94,10 @@ jobs:
           echo ""
           echo "📋 Scan Details:"
           echo "   Type: Nuclei Template Scan"
-          echo "   Target: ${{ github.event.inputs.target_url }}"
-          echo "   Scan ID: ${{ github.event.inputs.scan_id }}"
-          echo "   Client: ${{ github.event.inputs.client_id }}"
-          echo "   Severity Filter: ${{ github.event.inputs.severity }}"
+          echo "   Target: $TARGET_URL"
+          echo "   Scan ID: $SCAN_ID"
+          echo "   Client: $CLIENT_ID"
+          echo "   Severity Filter: $SEVERITY"
           echo "   Timestamp: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
           echo ""
           echo "📊 Nuclei scans for CVEs, misconfigs, exposed panels, and more."
@@ -161,11 +168,13 @@ jobs:
 
       - name: Parse and summarize results
         id: parse
+        env:
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
         run: |
           set -euo pipefail
           sudo apt-get install -y jq
-          
-          JSONL_FILE="nuclei-reports/nuclei-${{ github.event.inputs.scan_id }}.jsonl"
+
+          JSONL_FILE="nuclei-reports/nuclei-${SCAN_ID}.jsonl"
           
           if [ -f "$JSONL_FILE" ] && [ -s "$JSONL_FILE" ]; then
             # Count by severity
@@ -211,9 +220,18 @@ jobs:
           fi
 
       - name: Generate HTML report
+        env:
+          TARGET_URL: ${{ github.event.inputs.target_url }}
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
+          CLIENT_ID: ${{ github.event.inputs.client_id }}
+          CRITICAL: ${{ steps.parse.outputs.critical }}
+          HIGH: ${{ steps.parse.outputs.high }}
+          MEDIUM: ${{ steps.parse.outputs.medium }}
+          LOW: ${{ steps.parse.outputs.low }}
+          INFO: ${{ steps.parse.outputs.info }}
         run: |
-          JSONL_FILE="nuclei-reports/nuclei-${{ github.event.inputs.scan_id }}.jsonl"
-          HTML_FILE="nuclei-reports/nuclei-${{ github.event.inputs.scan_id }}.html"
+          JSONL_FILE="nuclei-reports/nuclei-${SCAN_ID}.jsonl"
+          HTML_FILE="nuclei-reports/nuclei-${SCAN_ID}.html"
           
           cat > "$HTML_FILE" << 'HTMLHEAD'
           <!DOCTYPE html>
@@ -240,17 +258,17 @@ jobs:
             <h1>🟢 AttackSimPro - Nuclei Scan Report</h1>
           HTMLHEAD
           
-          echo "<p><strong>Target:</strong> ${{ github.event.inputs.target_url }}</p>" >> "$HTML_FILE"
-          echo "<p><strong>Scan ID:</strong> ${{ github.event.inputs.scan_id }}</p>" >> "$HTML_FILE"
-          echo "<p><strong>Client:</strong> ${{ github.event.inputs.client_id }}</p>" >> "$HTML_FILE"
+          echo "<p><strong>Target:</strong> $TARGET_URL</p>" >> "$HTML_FILE"
+          echo "<p><strong>Scan ID:</strong> $SCAN_ID</p>" >> "$HTML_FILE"
+          echo "<p><strong>Client:</strong> $CLIENT_ID</p>" >> "$HTML_FILE"
           echo "<p><strong>Timestamp:</strong> $(date -u '+%Y-%m-%d %H:%M:%S UTC')</p>" >> "$HTML_FILE"
-          
+
           echo "<div class='summary'>" >> "$HTML_FILE"
-          echo "<div class='stat critical'><strong>${{ steps.parse.outputs.critical }}</strong><br>Critical</div>" >> "$HTML_FILE"
-          echo "<div class='stat high'><strong>${{ steps.parse.outputs.high }}</strong><br>High</div>" >> "$HTML_FILE"
-          echo "<div class='stat medium'><strong>${{ steps.parse.outputs.medium }}</strong><br>Medium</div>" >> "$HTML_FILE"
-          echo "<div class='stat low'><strong>${{ steps.parse.outputs.low }}</strong><br>Low</div>" >> "$HTML_FILE"
-          echo "<div class='stat info'><strong>${{ steps.parse.outputs.info }}</strong><br>Info</div>" >> "$HTML_FILE"
+          echo "<div class='stat critical'><strong>$CRITICAL</strong><br>Critical</div>" >> "$HTML_FILE"
+          echo "<div class='stat high'><strong>$HIGH</strong><br>High</div>" >> "$HTML_FILE"
+          echo "<div class='stat medium'><strong>$MEDIUM</strong><br>Medium</div>" >> "$HTML_FILE"
+          echo "<div class='stat low'><strong>$LOW</strong><br>Low</div>" >> "$HTML_FILE"
+          echo "<div class='stat info'><strong>$INFO</strong><br>Info</div>" >> "$HTML_FILE"
           echo "</div>" >> "$HTML_FILE"
           
           echo "<h2>Findings</h2>" >> "$HTML_FILE"
@@ -283,6 +301,10 @@ jobs:
           retention-days: 90
 
       - name: Purple Team Notification - Scan Complete
+        env:
+          TARGET_URL: ${{ github.event.inputs.target_url }}
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
+          CLIENT_ID: ${{ github.event.inputs.client_id }}
         run: |
           echo ""
           echo "🟢 =============================================="
@@ -290,9 +312,9 @@ jobs:
           echo "🟢 =============================================="
           echo ""
           echo "📋 Summary:"
-          echo "   Scan ID: ${{ github.event.inputs.scan_id }}"
-          echo "   Target: ${{ github.event.inputs.target_url }}"
-          echo "   Client: ${{ github.event.inputs.client_id }}"
+          echo "   Scan ID: $SCAN_ID"
+          echo "   Target: $TARGET_URL"
+          echo "   Client: $CLIENT_ID"
           echo "   Completed: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
           echo ""
           echo "📁 Reports available in workflow artifacts"
@@ -302,23 +324,31 @@ jobs:
         if: always()
         env:
           STORE_SCAN_RESULTS_URL: ${{ secrets.STORE_SCAN_RESULTS_URL }}
+          TARGET_URL: ${{ github.event.inputs.target_url }}
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
+          CLIENT_ID: ${{ github.event.inputs.client_id }}
+          CRITICAL: ${{ steps.parse.outputs.critical || 0 }}
+          HIGH: ${{ steps.parse.outputs.high || 0 }}
+          MEDIUM: ${{ steps.parse.outputs.medium || 0 }}
+          LOW: ${{ steps.parse.outputs.low || 0 }}
+          INFO: ${{ steps.parse.outputs.info || 0 }}
         run: |
-          JSONL_FILE="nuclei-reports/nuclei-${{ github.event.inputs.scan_id }}.jsonl"
-          
+          JSONL_FILE="nuclei-reports/nuclei-${SCAN_ID}.jsonl"
+
           if [ -f "$JSONL_FILE" ] && [ -s "$JSONL_FILE" ]; then
             # Convert JSONL to JSON array and post with full findings
             FINDINGS=$(cat "$JSONL_FILE" | jq -s '.')
-            
+
             jq -n \
-              --arg scan_id "${{ github.event.inputs.scan_id }}" \
+              --arg scan_id "$SCAN_ID" \
               --arg scan_type "nuclei" \
-              --arg target_url "${{ github.event.inputs.target_url }}" \
-              --arg client_id "${{ github.event.inputs.client_id }}" \
-              --argjson critical "${{ steps.parse.outputs.critical || 0 }}" \
-              --argjson high "${{ steps.parse.outputs.high || 0 }}" \
-              --argjson medium "${{ steps.parse.outputs.medium || 0 }}" \
-              --argjson low "${{ steps.parse.outputs.low || 0 }}" \
-              --argjson info "${{ steps.parse.outputs.info || 0 }}" \
+              --arg target_url "$TARGET_URL" \
+              --arg client_id "$CLIENT_ID" \
+              --argjson critical "$CRITICAL" \
+              --argjson high "$HIGH" \
+              --argjson medium "$MEDIUM" \
+              --argjson low "$LOW" \
+              --argjson info "$INFO" \
               --argjson findings "$FINDINGS" \
               '{
                 scan_id: $scan_id,
@@ -340,20 +370,31 @@ jobs:
               -d @- || { echo "::error::Failed to post scan results to the dashboard"; exit 1; }
           else
             # Fallback to summary only
+            jq -n \
+              --arg scan_id "$SCAN_ID" \
+              --arg scan_type "nuclei" \
+              --arg target_url "$TARGET_URL" \
+              --arg client_id "$CLIENT_ID" \
+              --argjson critical "$CRITICAL" \
+              --argjson high "$HIGH" \
+              --argjson medium "$MEDIUM" \
+              --argjson low "$LOW" \
+              --argjson info "$INFO" \
+              '{
+                scan_id: $scan_id,
+                scan_type: $scan_type,
+                target_url: $target_url,
+                client_id: $client_id,
+                summary: {
+                  critical_count: $critical,
+                  high_count: $high,
+                  medium_count: $medium,
+                  low_count: $low,
+                  info_count: $info
+                },
+                findings: []
+              }' | \
             curl -X POST "${STORE_SCAN_RESULTS_URL:-https://storescanresults-wrl6y3keaa-ul.a.run.app}" \
               -H "Content-Type: application/json" \
-              -d '{
-                "scan_id": "${{ github.event.inputs.scan_id }}",
-                "scan_type": "nuclei",
-                "target_url": "${{ github.event.inputs.target_url }}",
-                "client_id": "${{ github.event.inputs.client_id }}",
-                "summary": {
-                  "critical_count": ${{ steps.parse.outputs.critical || 0 }},
-                  "high_count": ${{ steps.parse.outputs.high || 0 }},
-                  "medium_count": ${{ steps.parse.outputs.medium || 0 }},
-                  "low_count": ${{ steps.parse.outputs.low || 0 }},
-                  "info_count": ${{ steps.parse.outputs.info || 0 }}
-                },
-                "findings": []
-              }' || { echo "::error::Failed to post scan results to the dashboard"; exit 1; }
+              -d @- || { echo "::error::Failed to post scan results to the dashboard"; exit 1; }
           fi

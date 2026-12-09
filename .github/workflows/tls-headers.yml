@@ -42,27 +42,31 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Validate inputs
+        env:
+          TARGET_URL: ${{ github.event.inputs.target_url }}
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
+          CLIENT_ID: ${{ github.event.inputs.client_id }}
         run: |
-          if [ -z "${{ github.event.inputs.target_url }}" ]; then
+          if [ -z "$TARGET_URL" ]; then
             echo "❌ ERROR: target_url is required"
             exit 1
           fi
-          if [ -z "${{ github.event.inputs.scan_id }}" ]; then
+          if [ -z "$SCAN_ID" ]; then
             echo "❌ ERROR: scan_id is required"
             exit 1
           fi
-          
+
           # Basic URL validation - must be HTTPS for TLS checks
-          TARGET="${{ github.event.inputs.target_url }}"
+          TARGET="$TARGET_URL"
           if [[ ! "$TARGET" =~ ^https:// ]]; then
             echo "⚠️ WARNING: Target should be https:// for TLS analysis"
             echo "   Proceeding anyway, but TLS checks may fail for http://"
           fi
-          
+
           echo "✅ Inputs validated"
           echo "   Target: $TARGET"
-          echo "   Scan ID: ${{ github.event.inputs.scan_id }}"
-          echo "   Client: ${{ github.event.inputs.client_id }}"
+          echo "   Scan ID: $SCAN_ID"
+          echo "   Client: $CLIENT_ID"
 
       - name: Install dependencies
         run: |
@@ -75,6 +79,10 @@ jobs:
           chmod 777 tls-reports
 
       - name: Purple Team Notification - Scan Starting
+        env:
+          TARGET_URL: ${{ github.event.inputs.target_url }}
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
+          CLIENT_ID: ${{ github.event.inputs.client_id }}
         run: |
           echo "🔐 =============================================="
           echo "🔐 TLS & SECURITY HEADERS CHECK STARTING"
@@ -82,16 +90,18 @@ jobs:
           echo ""
           echo "📋 Scan Details:"
           echo "   Type: TLS/SSL & Headers Evidence Collection"
-          echo "   Target: ${{ github.event.inputs.target_url }}"
-          echo "   Scan ID: ${{ github.event.inputs.scan_id }}"
-          echo "   Client: ${{ github.event.inputs.client_id }}"
+          echo "   Target: $TARGET_URL"
+          echo "   Scan ID: $SCAN_ID"
+          echo "   Client: $CLIENT_ID"
           echo "   Timestamp: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
           echo ""
 
       - name: Extract host from URL
         id: extract_host
+        env:
+          TARGET_URL: ${{ github.event.inputs.target_url }}
         run: |
-          TARGET="${{ github.event.inputs.target_url }}"
+          TARGET="$TARGET_URL"
           HOST=$(echo "$TARGET" | sed -E 's#https?://##' | sed -E 's#/.*##' | sed -E 's#:.*##')
           PORT=$(echo "$TARGET" | grep -oE ':[0-9]+' | tr -d ':' || echo "443")
           
@@ -109,11 +119,12 @@ jobs:
 
       - name: Collect TLS/SSL Certificate Info
         id: tls_check
+        env:
+          HOST: ${{ steps.extract_host.outputs.host }}
+          PORT: ${{ steps.extract_host.outputs.port }}
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
         run: |
-          HOST="${{ steps.extract_host.outputs.host }}"
-          PORT="${{ steps.extract_host.outputs.port }}"
-          SCAN_ID="${{ github.event.inputs.scan_id }}"
-          
+
           echo "Checking TLS for $HOST:$PORT..."
           
           # Initialize results
@@ -173,10 +184,11 @@ jobs:
 
       - name: Collect Security Headers
         id: headers_check
+        env:
+          TARGET: ${{ github.event.inputs.target_url }}
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
         run: |
-          TARGET="${{ github.event.inputs.target_url }}"
-          SCAN_ID="${{ github.event.inputs.scan_id }}"
-          
+
           echo "Collecting security headers from $TARGET..."
           
           # Get all response headers
@@ -220,42 +232,71 @@ jobs:
           echo "missing_headers=$HEADER_ISSUES" >> $GITHUB_OUTPUT
 
       - name: Generate JSON report
+        env:
+          TARGET_URL: ${{ github.event.inputs.target_url }}
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
+          CLIENT_ID: ${{ github.event.inputs.client_id }}
+          EXPIRY: ${{ steps.tls_check.outputs.expiry }}
+          DAYS_LEFT: ${{ steps.tls_check.outputs.days_left }}
+          TLS_VERSIONS: ${{ steps.tls_check.outputs.tls_versions }}
+          TLS_ISSUES: ${{ steps.tls_check.outputs.tls_issues }}
+          HEADERS_PRESENT: ${{ steps.headers_check.outputs.headers_present }}
+          HEADERS_MISSING: ${{ steps.headers_check.outputs.headers_missing }}
+          MISSING_HEADERS: ${{ steps.headers_check.outputs.missing_headers }}
         run: |
-          SCAN_ID="${{ github.event.inputs.scan_id }}"
-          
-          cat > "tls-reports/report-$SCAN_ID.json" << EOF
-          {
-            "scan_id": "${{ github.event.inputs.scan_id }}",
-            "scan_type": "tls-headers",
-            "target": "${{ github.event.inputs.target_url }}",
-            "client_id": "${{ github.event.inputs.client_id }}",
-            "timestamp": "$(date -u '+%Y-%m-%dT%H:%M:%SZ')",
-            "tls": {
-              "certificate_expiry": "${{ steps.tls_check.outputs.expiry }}",
-              "days_until_expiry": "${{ steps.tls_check.outputs.days_left }}",
-              "tls_versions": "${{ steps.tls_check.outputs.tls_versions }}",
-              "issues_found": ${{ steps.tls_check.outputs.tls_issues }}
-            },
-            "headers": {
-              "present": ${{ steps.headers_check.outputs.headers_present }},
-              "missing": ${{ steps.headers_check.outputs.headers_missing }},
-              "missing_headers": "${{ steps.headers_check.outputs.missing_headers }}"
-            },
-            "summary": {
-              "tls_issues": ${{ steps.tls_check.outputs.tls_issues }},
-              "header_issues": ${{ steps.headers_check.outputs.headers_missing }},
-              "total_issues": $(( ${{ steps.tls_check.outputs.tls_issues }} + ${{ steps.headers_check.outputs.headers_missing }} ))
-            }
-          }
-          EOF
-          
+          jq -n \
+            --arg scan_id "$SCAN_ID" \
+            --arg scan_type "tls-headers" \
+            --arg target "$TARGET_URL" \
+            --arg client_id "$CLIENT_ID" \
+            --arg timestamp "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
+            --arg expiry "$EXPIRY" \
+            --arg days_left "$DAYS_LEFT" \
+            --arg tls_versions "$TLS_VERSIONS" \
+            --argjson tls_issues "$TLS_ISSUES" \
+            --argjson headers_present "$HEADERS_PRESENT" \
+            --argjson headers_missing "$HEADERS_MISSING" \
+            --arg missing_headers "$MISSING_HEADERS" \
+            '{
+              scan_id: $scan_id,
+              scan_type: $scan_type,
+              target: $target,
+              client_id: $client_id,
+              timestamp: $timestamp,
+              tls: {
+                certificate_expiry: $expiry,
+                days_until_expiry: $days_left,
+                tls_versions: $tls_versions,
+                issues_found: $tls_issues
+              },
+              headers: {
+                present: $headers_present,
+                missing: $headers_missing,
+                missing_headers: $missing_headers
+              },
+              summary: {
+                tls_issues: $tls_issues,
+                header_issues: $headers_missing,
+                total_issues: ($tls_issues + $headers_missing)
+              }
+            }' > "tls-reports/report-$SCAN_ID.json"
+
           echo "✅ JSON report generated"
           cat "tls-reports/report-$SCAN_ID.json"
 
       - name: Generate HTML report
+        env:
+          TARGET_URL: ${{ github.event.inputs.target_url }}
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
+          CLIENT_ID: ${{ github.event.inputs.client_id }}
+          EXPIRY: ${{ steps.tls_check.outputs.expiry }}
+          DAYS_LEFT: ${{ steps.tls_check.outputs.days_left }}
+          TLS_VERSIONS: ${{ steps.tls_check.outputs.tls_versions }}
+          TLS_ISSUES: ${{ steps.tls_check.outputs.tls_issues }}
+          HEADERS_PRESENT: ${{ steps.headers_check.outputs.headers_present }}
+          HEADERS_MISSING: ${{ steps.headers_check.outputs.headers_missing }}
         run: |
-          SCAN_ID="${{ github.event.inputs.scan_id }}"
-          
+
           cat > "tls-reports/report-$SCAN_ID.html" << 'HTMLEOF'
           <!DOCTYPE html>
           <html>
@@ -281,28 +322,28 @@ jobs:
           
           cat >> "tls-reports/report-$SCAN_ID.html" << EOF
             <h1>🔐 AttackSimPro - TLS & Headers Report</h1>
-            <p><strong>Target:</strong> ${{ github.event.inputs.target_url }}</p>
-            <p><strong>Scan ID:</strong> ${{ github.event.inputs.scan_id }}</p>
-            <p><strong>Client:</strong> ${{ github.event.inputs.client_id }}</p>
+            <p><strong>Target:</strong> $TARGET_URL</p>
+            <p><strong>Scan ID:</strong> $SCAN_ID</p>
+            <p><strong>Client:</strong> $CLIENT_ID</p>
             <p><strong>Timestamp:</strong> $(date -u '+%Y-%m-%d %H:%M:%S UTC')</p>
-            
+
             <div class="summary">
-              <div class="stat $([ ${{ steps.tls_check.outputs.tls_issues }} -eq 0 ] && echo 'good' || echo 'warning')">
-                <strong>${{ steps.tls_check.outputs.tls_issues }}</strong><br>TLS Issues
+              <div class="stat $([ "$TLS_ISSUES" -eq 0 ] && echo 'good' || echo 'warning')">
+                <strong>$TLS_ISSUES</strong><br>TLS Issues
               </div>
-              <div class="stat $([ ${{ steps.headers_check.outputs.headers_missing }} -le 2 ] && echo 'good' || echo 'warning')">
-                <strong>${{ steps.headers_check.outputs.headers_missing }}</strong><br>Missing Headers
+              <div class="stat $([ "$HEADERS_MISSING" -le 2 ] && echo 'good' || echo 'warning')">
+                <strong>$HEADERS_MISSING</strong><br>Missing Headers
               </div>
               <div class="stat good">
-                <strong>${{ steps.headers_check.outputs.headers_present }}</strong><br>Headers Present
+                <strong>$HEADERS_PRESENT</strong><br>Headers Present
               </div>
             </div>
-            
+
             <div class="section">
               <h2>🔒 TLS/SSL Analysis</h2>
-              <p><strong>Certificate Expiry:</strong> ${{ steps.tls_check.outputs.expiry }}</p>
-              <p><strong>Days Until Expiry:</strong> ${{ steps.tls_check.outputs.days_left }}</p>
-              <p><strong>TLS Versions:</strong> ${{ steps.tls_check.outputs.tls_versions }}</p>
+              <p><strong>Certificate Expiry:</strong> $EXPIRY</p>
+              <p><strong>Days Until Expiry:</strong> $DAYS_LEFT</p>
+              <p><strong>TLS Versions:</strong> $TLS_VERSIONS</p>
             </div>
             
             <div class="section">
@@ -337,6 +378,12 @@ jobs:
 
       - name: Summary
         id: summary
+        env:
+          EXPIRY: ${{ steps.tls_check.outputs.expiry }}
+          DAYS_LEFT: ${{ steps.tls_check.outputs.days_left }}
+          TLS_ISSUES: ${{ steps.tls_check.outputs.tls_issues }}
+          HEADERS_PRESENT: ${{ steps.headers_check.outputs.headers_present }}
+          HEADERS_MISSING: ${{ steps.headers_check.outputs.headers_missing }}
         run: |
           echo ""
           echo "🔐 =============================================="
@@ -344,16 +391,16 @@ jobs:
           echo "🔐 =============================================="
           echo ""
           echo "📋 TLS/SSL:"
-          echo "   Certificate Expiry: ${{ steps.tls_check.outputs.expiry }}"
-          echo "   Days Until Expiry: ${{ steps.tls_check.outputs.days_left }}"
-          echo "   TLS Issues: ${{ steps.tls_check.outputs.tls_issues }}"
+          echo "   Certificate Expiry: $EXPIRY"
+          echo "   Days Until Expiry: $DAYS_LEFT"
+          echo "   TLS Issues: $TLS_ISSUES"
           echo ""
           echo "📋 Security Headers:"
-          echo "   Present: ${{ steps.headers_check.outputs.headers_present }}"
-          echo "   Missing: ${{ steps.headers_check.outputs.headers_missing }}"
+          echo "   Present: $HEADERS_PRESENT"
+          echo "   Missing: $HEADERS_MISSING"
           echo ""
-          
-          TOTAL_ISSUES=$(( ${{ steps.tls_check.outputs.tls_issues }} + ${{ steps.headers_check.outputs.headers_missing }} ))
+
+          TOTAL_ISSUES=$(( TLS_ISSUES + HEADERS_MISSING ))
           if [ "$TOTAL_ISSUES" -eq 0 ]; then
             echo "✅ Excellent! No issues found."
           elif [ "$TOTAL_ISSUES" -le 3 ]; then
@@ -370,6 +417,10 @@ jobs:
           retention-days: 90
 
       - name: Purple Team Notification - Scan Complete
+        env:
+          TARGET_URL: ${{ github.event.inputs.target_url }}
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
+          CLIENT_ID: ${{ github.event.inputs.client_id }}
         run: |
           echo ""
           echo "🔐 =============================================="
@@ -377,9 +428,9 @@ jobs:
           echo "🔐 =============================================="
           echo ""
           echo "📋 Summary:"
-          echo "   Scan ID: ${{ github.event.inputs.scan_id }}"
-          echo "   Target: ${{ github.event.inputs.target_url }}"
-          echo "   Client: ${{ github.event.inputs.client_id }}"
+          echo "   Scan ID: $SCAN_ID"
+          echo "   Target: $TARGET_URL"
+          echo "   Client: $CLIENT_ID"
           echo "   Completed: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
           echo ""
           echo "📁 Reports available in workflow artifacts"
@@ -389,8 +440,15 @@ jobs:
         if: always()
         env:
           STORE_SCAN_RESULTS_URL: ${{ secrets.STORE_SCAN_RESULTS_URL }}
+          TARGET_URL: ${{ github.event.inputs.target_url }}
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
+          CLIENT_ID: ${{ github.event.inputs.client_id }}
+          TLS_ISSUES: ${{ steps.tls_check.outputs.tls_issues || 0 }}
+          HEADERS_PRESENT: ${{ steps.headers_check.outputs.headers_present || 0 }}
+          HEADERS_MISSING: ${{ steps.headers_check.outputs.headers_missing || 0 }}
+          DAYS_LEFT: ${{ steps.tls_check.outputs.days_left }}
         run: |
-          JSON_FILE="tls-reports/report-${{ github.event.inputs.scan_id }}.json"
+          JSON_FILE="tls-reports/report-${SCAN_ID}.json"
           
           if [ -f "$JSON_FILE" ]; then
             # Post the full TLS/Headers JSON report
@@ -399,18 +457,28 @@ jobs:
               -d @"$JSON_FILE" || { echo "::error::Failed to post scan results to the dashboard"; exit 1; }
           else
             # Fallback to summary
+            jq -n \
+              --arg scan_id "$SCAN_ID" \
+              --arg scan_type "tls-headers" \
+              --arg target_url "$TARGET_URL" \
+              --arg client_id "$CLIENT_ID" \
+              --argjson tls_issues "$TLS_ISSUES" \
+              --argjson headers_present "$HEADERS_PRESENT" \
+              --argjson headers_missing "$HEADERS_MISSING" \
+              --arg cert_days_left "$DAYS_LEFT" \
+              '{
+                scan_id: $scan_id,
+                scan_type: $scan_type,
+                target_url: $target_url,
+                client_id: $client_id,
+                summary: {
+                  tls_issues: $tls_issues,
+                  headers_present: $headers_present,
+                  headers_missing: $headers_missing,
+                  cert_days_left: $cert_days_left
+                }
+              }' | \
             curl -X POST "${STORE_SCAN_RESULTS_URL:-https://storescanresults-wrl6y3keaa-ul.a.run.app}" \
               -H "Content-Type: application/json" \
-              -d '{
-                "scan_id": "${{ github.event.inputs.scan_id }}",
-                "scan_type": "tls-headers",
-                "target_url": "${{ github.event.inputs.target_url }}",
-                "client_id": "${{ github.event.inputs.client_id }}",
-                "summary": {
-                  "tls_issues": ${{ steps.tls_check.outputs.tls_issues || 0 }},
-                  "headers_present": ${{ steps.headers_check.outputs.headers_present || 0 }},
-                  "headers_missing": ${{ steps.headers_check.outputs.headers_missing || 0 }},
-                  "cert_days_left": "${{ steps.tls_check.outputs.days_left }}"
-                }
-              }' || { echo "::error::Failed to post scan results to the dashboard"; exit 1; }
+              -d @- || { echo "::error::Failed to post scan results to the dashboard"; exit 1; }
           fi
