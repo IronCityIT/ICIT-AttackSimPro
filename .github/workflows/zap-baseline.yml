@@ -40,28 +40,33 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # Inputs reach run: scripts only through env: and are read as quoted
+      # shell variables, never as ${{ }} pasted into the script.
       - name: Validate inputs
+        env:
+          TARGET_URL: ${{ github.event.inputs.target_url }}
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
+          CLIENT_ID: ${{ github.event.inputs.client_id }}
         run: |
-          if [ -z "${{ github.event.inputs.target_url }}" ]; then
+          if [ -z "$TARGET_URL" ]; then
             echo "❌ ERROR: target_url is required"
             exit 1
           fi
-          if [ -z "${{ github.event.inputs.scan_id }}" ]; then
+          if [ -z "$SCAN_ID" ]; then
             echo "❌ ERROR: scan_id is required"
             exit 1
           fi
-          
+
           # Basic URL validation
-          TARGET="${{ github.event.inputs.target_url }}"
-          if [[ ! "$TARGET" =~ ^https?:// ]]; then
+          if [[ ! "$TARGET_URL" =~ ^https?:// ]]; then
             echo "❌ ERROR: target_url must start with http:// or https://"
             exit 1
           fi
-          
+
           echo "✅ Inputs validated"
-          echo "   Target: $TARGET"
-          echo "   Scan ID: ${{ github.event.inputs.scan_id }}"
-          echo "   Client: ${{ github.event.inputs.client_id }}"
+          echo "   Target: $TARGET_URL"
+          echo "   Scan ID: $SCAN_ID"
+          echo "   Client: $CLIENT_ID"
 
       - name: Create working directories
         run: |
@@ -69,6 +74,10 @@ jobs:
           chmod 777 zap-reports
 
       - name: Purple Team Notification - Scan Starting
+        env:
+          TARGET_URL: ${{ github.event.inputs.target_url }}
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
+          CLIENT_ID: ${{ github.event.inputs.client_id }}
         run: |
           echo "🟣 =============================================="
           echo "🟣 PURPLE TEAM SECURITY SCAN STARTING"
@@ -76,9 +85,9 @@ jobs:
           echo ""
           echo "📋 Scan Details:"
           echo "   Type: ZAP Baseline (Passive)"
-          echo "   Target: ${{ github.event.inputs.target_url }}"
-          echo "   Scan ID: ${{ github.event.inputs.scan_id }}"
-          echo "   Client: ${{ github.event.inputs.client_id }}"
+          echo "   Target: $TARGET_URL"
+          echo "   Scan ID: $SCAN_ID"
+          echo "   Client: $CLIENT_ID"
           echo "   Timestamp: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
           echo ""
           echo "📊 This is a collaborative purple team engagement."
@@ -96,33 +105,38 @@ jobs:
 
       - name: Run ZAP Baseline Scan
         id: zap_scan
+        env:
+          TARGET_URL: ${{ github.event.inputs.target_url }}
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
         run: |
-          echo "Starting ZAP Baseline Scan against ${{ github.event.inputs.target_url }}"
-          
+          echo "Starting ZAP Baseline Scan against $TARGET_URL"
+
           docker run -v $(pwd)/zap-reports:/zap/wrk/:rw \
             -t ghcr.io/zaproxy/zaproxy:stable \
             zap-baseline.py \
-            -t ${{ github.event.inputs.target_url }} \
-            -r zap-report-${{ github.event.inputs.scan_id }}.html \
-            -J zap-report-${{ github.event.inputs.scan_id }}.json \
+            -t "$TARGET_URL" \
+            -r "zap-report-${SCAN_ID}.html" \
+            -J "zap-report-${SCAN_ID}.json" \
             -I || true
           
           # Note: || true prevents workflow failure on ZAP findings
           # We want to capture results even if vulnerabilities are found
 
       - name: Verify reports generated
+        env:
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
         run: |
           echo "Checking for generated reports..."
           ls -lh zap-reports/
-          
-          if [ -f "zap-reports/zap-report-${{ github.event.inputs.scan_id }}.html" ]; then
+
+          if [ -f "zap-reports/zap-report-${SCAN_ID}.html" ]; then
             echo "✅ HTML report generated successfully"
           else
             echo "❌ HTML report not found"
             exit 1
           fi
-          
-          if [ -f "zap-reports/zap-report-${{ github.event.inputs.scan_id }}.json" ]; then
+
+          if [ -f "zap-reports/zap-report-${SCAN_ID}.json" ]; then
             echo "✅ JSON report generated successfully"
           else
             echo "⚠️ JSON report not found (continuing anyway)"
@@ -130,8 +144,10 @@ jobs:
 
       - name: Parse scan results
         id: parse
+        env:
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
         run: |
-          JSON_FILE="zap-reports/zap-report-${{ github.event.inputs.scan_id }}.json"
+          JSON_FILE="zap-reports/zap-report-${SCAN_ID}.json"
           
           if [ -f "$JSON_FILE" ]; then
             HIGH=$(jq '[.site[].alerts[] | select(.riskdesc | startswith("High"))] | length' "$JSON_FILE" 2>/dev/null || echo "0")
@@ -169,6 +185,10 @@ jobs:
           retention-days: 90
 
       - name: Purple Team Notification - Scan Complete
+        env:
+          TARGET_URL: ${{ github.event.inputs.target_url }}
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
+          CLIENT_ID: ${{ github.event.inputs.client_id }}
         run: |
           echo ""
           echo "🟣 =============================================="
@@ -176,9 +196,9 @@ jobs:
           echo "🟣 =============================================="
           echo ""
           echo "📋 Summary:"
-          echo "   Scan ID: ${{ github.event.inputs.scan_id }}"
-          echo "   Target: ${{ github.event.inputs.target_url }}"
-          echo "   Client: ${{ github.event.inputs.client_id }}"
+          echo "   Scan ID: $SCAN_ID"
+          echo "   Target: $TARGET_URL"
+          echo "   Client: $CLIENT_ID"
           echo "   Completed: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
           echo ""
           echo "📁 Reports available in workflow artifacts"
@@ -188,33 +208,41 @@ jobs:
         if: always()
         env:
           STORE_SCAN_RESULTS_URL: ${{ secrets.STORE_SCAN_RESULTS_URL }}
+          TARGET_URL: ${{ github.event.inputs.target_url }}
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
+          CLIENT_ID: ${{ github.event.inputs.client_id }}
+          HIGH_COUNT: ${{ steps.parse.outputs.high || 0 }}
+          MEDIUM_COUNT: ${{ steps.parse.outputs.medium || 0 }}
+          LOW_COUNT: ${{ steps.parse.outputs.low || 0 }}
+          INFO_COUNT: ${{ steps.parse.outputs.info || 0 }}
         run: |
-          JSON_FILE="zap-reports/zap-report-${{ github.event.inputs.scan_id }}.json"
-          
+          JSON_FILE="zap-reports/zap-report-${SCAN_ID}.json"
+
           if [ -f "$JSON_FILE" ]; then
             # Post the full ZAP JSON report with all findings
-            jq --arg scan_id "${{ github.event.inputs.scan_id }}" \
+            jq --arg scan_id "$SCAN_ID" \
                --arg scan_type "zap-baseline" \
-               --arg client_id "${{ github.event.inputs.client_id }}" \
+               --arg client_id "$CLIENT_ID" \
                '. + {scan_id: $scan_id, scan_type: $scan_type, client_id: $client_id}' \
                "$JSON_FILE" | \
             curl -X POST "${STORE_SCAN_RESULTS_URL:-https://storescanresults-wrl6y3keaa-ul.a.run.app}" \
               -H "Content-Type: application/json" \
               -d @- || { echo "::error::Failed to post scan results to the dashboard"; exit 1; }
           else
-            # Fallback to summary if JSON not available
+            # Fallback to summary if JSON not available. jq builds the body so
+            # quotes in inputs cannot break (or inject into) the JSON.
+            jq -n \
+               --arg scan_id "$SCAN_ID" \
+               --arg scan_type "zap-baseline" \
+               --arg target_url "$TARGET_URL" \
+               --arg client_id "$CLIENT_ID" \
+               --argjson high "${HIGH_COUNT:-0}" \
+               --argjson medium "${MEDIUM_COUNT:-0}" \
+               --argjson low "${LOW_COUNT:-0}" \
+               --argjson info "${INFO_COUNT:-0}" \
+               '{scan_id: $scan_id, scan_type: $scan_type, target_url: $target_url, client_id: $client_id,
+                 summary: {high_count: $high, medium_count: $medium, low_count: $low, info_count: $info}}' | \
             curl -X POST "${STORE_SCAN_RESULTS_URL:-https://storescanresults-wrl6y3keaa-ul.a.run.app}" \
               -H "Content-Type: application/json" \
-              -d '{
-                "scan_id": "${{ github.event.inputs.scan_id }}",
-                "scan_type": "zap-baseline",
-                "target_url": "${{ github.event.inputs.target_url }}",
-                "client_id": "${{ github.event.inputs.client_id }}",
-                "summary": {
-                  "high_count": ${{ steps.parse.outputs.high || 0 }},
-                  "medium_count": ${{ steps.parse.outputs.medium || 0 }},
-                  "low_count": ${{ steps.parse.outputs.low || 0 }},
-                  "info_count": ${{ steps.parse.outputs.info || 0 }}
-                }
-              }' || { echo "::error::Failed to post scan results to the dashboard"; exit 1; }
+              -d @- || { echo "::error::Failed to post scan results to the dashboard"; exit 1; }
           fi

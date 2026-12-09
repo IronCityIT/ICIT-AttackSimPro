@@ -50,41 +50,46 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # Inputs reach run: scripts only through env: and are read as quoted
+      # shell variables, never as ${{ }} pasted into the script.
       - name: Validate inputs
+        env:
+          TARGET_URL: ${{ github.event.inputs.target_url }}
+          API_SPEC_URL: ${{ github.event.inputs.api_spec_url }}
+          API_FORMAT: ${{ github.event.inputs.api_format }}
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
+          CLIENT_ID: ${{ github.event.inputs.client_id }}
         run: |
-          if [ -z "${{ github.event.inputs.target_url }}" ]; then
+          if [ -z "$TARGET_URL" ]; then
             echo "❌ ERROR: target_url is required"
             exit 1
           fi
-          if [ -z "${{ github.event.inputs.api_spec_url }}" ]; then
+          if [ -z "$API_SPEC_URL" ]; then
             echo "❌ ERROR: api_spec_url is required"
             exit 1
           fi
-          if [ -z "${{ github.event.inputs.scan_id }}" ]; then
+          if [ -z "$SCAN_ID" ]; then
             echo "❌ ERROR: scan_id is required"
             exit 1
           fi
-          
+
           # Validate URLs
-          TARGET="${{ github.event.inputs.target_url }}"
-          SPEC="${{ github.event.inputs.api_spec_url }}"
-          
-          if [[ ! "$TARGET" =~ ^https?:// ]]; then
+          if [[ ! "$TARGET_URL" =~ ^https?:// ]]; then
             echo "❌ ERROR: target_url must start with http:// or https://"
             exit 1
           fi
-          
-          if [[ ! "$SPEC" =~ ^https?:// ]]; then
+
+          if [[ ! "$API_SPEC_URL" =~ ^https?:// ]]; then
             echo "❌ ERROR: api_spec_url must start with http:// or https://"
             exit 1
           fi
-          
+
           echo "✅ Inputs validated"
-          echo "   Target: $TARGET"
-          echo "   API Spec: $SPEC"
-          echo "   Format: ${{ github.event.inputs.api_format }}"
-          echo "   Scan ID: ${{ github.event.inputs.scan_id }}"
-          echo "   Client: ${{ github.event.inputs.client_id }}"
+          echo "   Target: $TARGET_URL"
+          echo "   API Spec: $API_SPEC_URL"
+          echo "   Format: $API_FORMAT"
+          echo "   Scan ID: $SCAN_ID"
+          echo "   Client: $CLIENT_ID"
 
       - name: Create working directories
         run: |
@@ -92,6 +97,12 @@ jobs:
           chmod 777 zap-reports
 
       - name: Purple Team Notification - API Scan Starting
+        env:
+          TARGET_URL: ${{ github.event.inputs.target_url }}
+          API_SPEC_URL: ${{ github.event.inputs.api_spec_url }}
+          API_FORMAT: ${{ github.event.inputs.api_format }}
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
+          CLIENT_ID: ${{ github.event.inputs.client_id }}
         run: |
           echo "🔵 =============================================="
           echo "🔵 API SECURITY SCAN STARTING"
@@ -99,11 +110,11 @@ jobs:
           echo ""
           echo "📋 Scan Details:"
           echo "   Type: ZAP API Scan"
-          echo "   Target API: ${{ github.event.inputs.target_url }}"
-          echo "   API Spec: ${{ github.event.inputs.api_spec_url }}"
-          echo "   Format: ${{ github.event.inputs.api_format }}"
-          echo "   Scan ID: ${{ github.event.inputs.scan_id }}"
-          echo "   Client: ${{ github.event.inputs.client_id }}"
+          echo "   Target API: $TARGET_URL"
+          echo "   API Spec: $API_SPEC_URL"
+          echo "   Format: $API_FORMAT"
+          echo "   Scan ID: $SCAN_ID"
+          echo "   Client: $CLIENT_ID"
           echo "   Timestamp: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
           echo ""
           echo "📊 This scan will test all API endpoints defined in the spec."
@@ -119,9 +130,11 @@ jobs:
           done
 
       - name: Fetch and validate API spec
+        env:
+          API_SPEC_URL: ${{ github.event.inputs.api_spec_url }}
         run: |
           echo "Fetching API specification..."
-          curl -s "${{ github.event.inputs.api_spec_url }}" -o zap-reports/api-spec.json
+          curl -s "$API_SPEC_URL" -o zap-reports/api-spec.json
           
           if [ -f "zap-reports/api-spec.json" ]; then
             echo "✅ API spec fetched successfully"
@@ -134,12 +147,17 @@ jobs:
 
       - name: Run ZAP API Scan
         id: zap_scan
+        env:
+          TARGET_URL: ${{ github.event.inputs.target_url }}
+          API_SPEC_URL: ${{ github.event.inputs.api_spec_url }}
+          API_FORMAT: ${{ github.event.inputs.api_format }}
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
         run: |
-          echo "Starting ZAP API Scan against ${{ github.event.inputs.target_url }}"
-          
+          echo "Starting ZAP API Scan against $TARGET_URL"
+
           # Determine format flag
           FORMAT_FLAG=""
-          case "${{ github.event.inputs.api_format }}" in
+          case "$API_FORMAT" in
             "openapi")
               FORMAT_FLAG="-f openapi"
               ;;
@@ -154,18 +172,20 @@ jobs:
           docker run -v $(pwd)/zap-reports:/zap/wrk/:rw \
             -t ghcr.io/zaproxy/zaproxy:stable \
             zap-api-scan.py \
-            -t ${{ github.event.inputs.api_spec_url }} \
+            -t "$API_SPEC_URL" \
             $FORMAT_FLAG \
-            -r zap-api-${{ github.event.inputs.scan_id }}.html \
-            -J zap-api-${{ github.event.inputs.scan_id }}.json \
+            -r "zap-api-${SCAN_ID}.html" \
+            -J "zap-api-${SCAN_ID}.json" \
             -I || true
 
       - name: Verify reports generated
+        env:
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
         run: |
           echo "Checking for generated reports..."
           ls -lh zap-reports/
-          
-          if [ -f "zap-reports/zap-api-${{ github.event.inputs.scan_id }}.html" ]; then
+
+          if [ -f "zap-reports/zap-api-${SCAN_ID}.html" ]; then
             echo "✅ HTML report generated successfully"
           else
             echo "❌ HTML report not found"
@@ -174,8 +194,10 @@ jobs:
 
       - name: Parse scan results
         id: parse
+        env:
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
         run: |
-          JSON_FILE="zap-reports/zap-api-${{ github.event.inputs.scan_id }}.json"
+          JSON_FILE="zap-reports/zap-api-${SCAN_ID}.json"
           
           if [ -f "$JSON_FILE" ]; then
             HIGH=$(jq '[.site[].alerts[] | select(.riskdesc | startswith("High"))] | length' "$JSON_FILE" 2>/dev/null || echo "0")
@@ -217,6 +239,10 @@ jobs:
           retention-days: 90
 
       - name: Purple Team Notification - API Scan Complete
+        env:
+          TARGET_URL: ${{ github.event.inputs.target_url }}
+          SCAN_ID: ${{ github.event.inputs.scan_id }}
+          CLIENT_ID: ${{ github.event.inputs.client_id }}
         run: |
           echo ""
           echo "🔵 =============================================="
@@ -224,9 +250,9 @@ jobs:
           echo "🔵 =============================================="
           echo ""
           echo "📋 Summary:"
-          echo "   Scan ID: ${{ github.event.inputs.scan_id }}"
-          echo "   Target: ${{ github.event.inputs.target_url }}"
-          echo "   Client: ${{ github.event.inputs.client_id }}"
+          echo "   Scan ID: $SCAN_ID"
+          echo "   Target: $TARGET_URL"
+          echo "   Client: $CLIENT_ID"
           echo "   Completed: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
           echo ""
           echo "📁 Reports available in workflow artifacts"
