@@ -68,12 +68,14 @@ jobs:
     steps:
       - name: Verify ROE Confirmation
         id: check
+        env:
+          ROE_CONFIRMATION: ${{ github.event.inputs.roe_confirmation }}
         run: |
           echo "================================================"
           echo "🔐 AUTHORIZATION VERIFICATION"
           echo "================================================"
-          
-          if [ "${{ github.event.inputs.roe_confirmation }}" != "AUTHORIZED" ]; then
+
+          if [ "$ROE_CONFIRMATION" != "AUTHORIZED" ]; then
             echo "❌ AUTHORIZATION FAILED"
             echo "You must type 'AUTHORIZED' to confirm Rules of Engagement"
             echo "This workflow executes REAL exploits against REAL systems"
@@ -90,11 +92,11 @@ jobs:
           echo "📋 AUTHORIZATION LOG"
           echo "================================================"
           echo "Timestamp: $(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-          echo "Actor: ${{ github.actor }}"
-          echo "Target: ${{ env.TARGET }}"
-          echo "Client: ${{ env.CLIENT_ID }}"
-          echo "Scan ID: ${{ env.SCAN_ID }}"
-          echo "Mode: ${{ env.MODE }}"
+          echo "Actor: $GITHUB_ACTOR"
+          echo "Target: $TARGET"
+          echo "Client: $CLIENT_ID"
+          echo "Scan ID: $SCAN_ID"
+          echo "Mode: $MODE"
           echo "ROE Confirmed: YES"
           echo "================================================"
 
@@ -111,8 +113,6 @@ jobs:
       - name: Validate Target IP
         id: validate
         run: |
-          TARGET="${{ env.TARGET }}"
-          
           echo "================================================"
           echo "🎯 TARGET VALIDATION"
           echo "================================================"
@@ -184,8 +184,8 @@ jobs:
           sudo apt-get update && sudo apt-get install -y nmap
           
           # Service version detection scan
-          nmap -sV -sC -p${{ env.PORTS }} -oN results/recon/nmap-services.txt \
-               -oX results/recon/nmap-services.xml ${{ env.TARGET }}
+          nmap -sV -sC -p"$PORTS" -oN results/recon/nmap-services.txt \
+               -oX results/recon/nmap-services.xml "$TARGET"
           
           # Extract open ports
           OPEN_PORTS=$(grep "open" results/recon/nmap-services.txt | grep -oP '^\d+' | tr '\n' ',' | sed 's/,$//')
@@ -235,7 +235,7 @@ jobs:
           db_status
           
           # Set global options
-          setg RHOSTS ${{ env.TARGET }}
+          setg RHOSTS __TARGET__
           setg THREADS 5
           
           # ==========================================
@@ -248,7 +248,7 @@ jobs:
           run
           
           use auxiliary/scanner/smb/smb_ms17_010
-          set RHOSTS ${{ env.TARGET }}
+          set RHOSTS __TARGET__
           run
           
           # ==========================================
@@ -259,7 +259,7 @@ jobs:
           
           use auxiliary/scanner/ssh/ssh_enumusers
           set USER_FILE /usr/share/metasploit-framework/data/wordlists/unix_users.txt
-          set RHOSTS ${{ env.TARGET }}
+          set RHOSTS __TARGET__
           set RPORT 22
           run
           
@@ -267,7 +267,7 @@ jobs:
           # HTTP/HTTPS ENUMERATION (Port 80/443)
           # ==========================================
           use auxiliary/scanner/http/http_version
-          set RHOSTS ${{ env.TARGET }}
+          set RHOSTS __TARGET__
           set RPORT 80
           run
           
@@ -275,7 +275,7 @@ jobs:
           run
           
           use auxiliary/scanner/http/ssl_version
-          set RHOSTS ${{ env.TARGET }}
+          set RHOSTS __TARGET__
           set RPORT 443
           run
           
@@ -283,7 +283,7 @@ jobs:
           # SSL/TLS VULNERABILITIES
           # ==========================================
           use auxiliary/scanner/ssl/openssl_heartbleed
-          set RHOSTS ${{ env.TARGET }}
+          set RHOSTS __TARGET__
           set RPORT 443
           run
           
@@ -291,26 +291,26 @@ jobs:
           # RDP ENUMERATION (Port 3389)
           # ==========================================
           use auxiliary/scanner/rdp/rdp_scanner
-          set RHOSTS ${{ env.TARGET }}
+          set RHOSTS __TARGET__
           run
           
           use auxiliary/scanner/rdp/cve_2019_0708_bluekeep
-          set RHOSTS ${{ env.TARGET }}
+          set RHOSTS __TARGET__
           run
           
           # ==========================================
           # DATABASE ENUMERATION
           # ==========================================
           use auxiliary/scanner/mysql/mysql_version
-          set RHOSTS ${{ env.TARGET }}
+          set RHOSTS __TARGET__
           run
           
           use auxiliary/scanner/mssql/mssql_ping
-          set RHOSTS ${{ env.TARGET }}
+          set RHOSTS __TARGET__
           run
           
           use auxiliary/scanner/postgres/postgres_version
-          set RHOSTS ${{ env.TARGET }}
+          set RHOSTS __TARGET__
           run
           
           # ==========================================
@@ -319,9 +319,17 @@ jobs:
           vulns
           hosts
           services
-          
+
           exit
           EOF
+
+          # TARGET (workflow env) is written into the rc file, so it must be a
+          # bare IPv4 before substitution - the same rule target-validation
+          # enforces. Fail closed rather than write anything else into msfconsole.
+          if ! printf '%s' "$TARGET" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::target_host must be an IPv4 address"; exit 1
+          fi
+          sed -i "s/__TARGET__/$TARGET/g" msf-auxiliary.rc
 
       - name: Run Metasploit Auxiliary Scan
         id: msf-aux
@@ -352,11 +360,11 @@ jobs:
           cat > results/vulns/summary.md << EOF
           # Vulnerability Scan Summary
           
-          **Target:** ${{ env.TARGET }}
-          **Scan ID:** ${{ env.SCAN_ID }}
-          **Client:** ${{ env.CLIENT_ID }}
+          **Target:** $TARGET
+          **Scan ID:** $SCAN_ID
+          **Client:** $CLIENT_ID
           **Timestamp:** $(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          
+
           ## Findings
           
           \`\`\`
@@ -403,7 +411,7 @@ jobs:
           # ⚠️  Using validation payloads only
           # ============================================
           
-          setg RHOSTS ${{ env.TARGET }}
+          setg RHOSTS __TARGET__
           setg LHOST 0.0.0.0
           
           # ==========================================
@@ -417,7 +425,7 @@ jobs:
           # Using cmd/windows/generic payload - no reverse shell
           # -----------------------------------------
           use exploit/windows/smb/ms17_010_eternalblue
-          set RHOSTS ${{ env.TARGET }}
+          set RHOSTS __TARGET__
           set PAYLOAD windows/x64/exec
           set CMD "whoami > C:\\pwned.txt"
           check
@@ -430,14 +438,14 @@ jobs:
           # Check only - actual exploit too dangerous
           # -----------------------------------------
           use auxiliary/scanner/rdp/cve_2019_0708_bluekeep
-          set RHOSTS ${{ env.TARGET }}
+          set RHOSTS __TARGET__
           run
           
           # -----------------------------------------
           # Apache Struts (if detected)
           # -----------------------------------------
           use exploit/multi/http/struts2_content_type_ognl
-          set RHOSTS ${{ env.TARGET }}
+          set RHOSTS __TARGET__
           set RPORT 80
           set PAYLOAD cmd/unix/generic
           set CMD "id"
@@ -448,7 +456,7 @@ jobs:
           # Detection only
           # -----------------------------------------
           use auxiliary/scanner/http/log4shell_scanner
-          set RHOSTS ${{ env.TARGET }}
+          set RHOSTS __TARGET__
           set RPORT 80
           run
           
@@ -456,7 +464,7 @@ jobs:
           # Spring4Shell (CVE-2022-22965)
           # -----------------------------------------
           use exploit/multi/http/spring_framework_rce_spring4shell
-          set RHOSTS ${{ env.TARGET }}
+          set RHOSTS __TARGET__
           set RPORT 80
           check
           
@@ -470,9 +478,16 @@ jobs:
           # - Persistence mechanisms
           # - Lateral movement tools
           # ==========================================
-          
+
           exit
           EOF
+
+          # See the auxiliary script step: TARGET must be a bare IPv4 before it
+          # is written into the rc file.
+          if ! printf '%s' "$TARGET" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::target_host must be an IPv4 address"; exit 1
+          fi
+          sed -i "s/__TARGET__/$TARGET/g" msf-exploit.rc
 
       - name: Run Controlled Exploitation
         id: exploit
@@ -501,12 +516,12 @@ jobs:
           
           ---
           
-          **Target:** ${{ env.TARGET }}
-          **Scan ID:** ${{ env.SCAN_ID }}
-          **Client:** ${{ env.CLIENT_ID }}
+          **Target:** $TARGET
+          **Scan ID:** $SCAN_ID
+          **Client:** $CLIENT_ID
           **Mode:** Controlled Exploitation
           **Timestamp:** $(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          **Authorized By:** ${{ github.actor }}
+          **Authorized By:** $GITHUB_ACTOR
           
           ---
           
@@ -564,40 +579,44 @@ jobs:
           path: all-results/
 
       - name: Generate Final Report
+        env:
+          OPEN_PORTS: ${{ needs.reconnaissance.outputs.open_ports }}
+          SERVICES: ${{ needs.reconnaissance.outputs.services }}
+          VULNS_FOUND: ${{ needs.vulnerability-scan.outputs.vulns_found || 'N/A' }}
         run: |
           mkdir -p final-report
-          
+
           cat > final-report/ATTACKSIM-PRO-REPORT.md << EOF
           # 🔴 IRON CITY ATTACKSIM PRO
           ## Purple Team Engagement Report
-          
+
           ---
-          
+
           | Field | Value |
           |-------|-------|
-          | **Target** | ${{ env.TARGET }} |
-          | **Scan ID** | ${{ env.SCAN_ID }} |
-          | **Client** | ${{ env.CLIENT_ID }} |
-          | **Mode** | ${{ env.MODE }} |
-          | **Executed By** | ${{ github.actor }} |
+          | **Target** | $TARGET |
+          | **Scan ID** | $SCAN_ID |
+          | **Client** | $CLIENT_ID |
+          | **Mode** | $MODE |
+          | **Executed By** | $GITHUB_ACTOR |
           | **Timestamp** | $(date -u +"%Y-%m-%dT%H:%M:%SZ") |
           | **ROE Confirmed** | ✅ YES |
-          
+
           ---
-          
+
           ## Phase 1: Reconnaissance
-          
-          - Open Ports: ${{ needs.reconnaissance.outputs.open_ports }}
-          - Services: ${{ needs.reconnaissance.outputs.services }}
-          
+
+          - Open Ports: $OPEN_PORTS
+          - Services: $SERVICES
+
           ## Phase 2: Vulnerability Validation
-          
-          - Vulnerabilities Found: ${{ needs.vulnerability-scan.outputs.vulns_found || 'N/A' }}
-          
+
+          - Vulnerabilities Found: $VULNS_FOUND
+
           ## Phase 3: Exploitation
-          
-          - Mode: ${{ env.MODE }}
-          - Status: $([ "${{ env.MODE }}" == "controlled_exploit" ] && echo "Executed" || echo "Skipped")
+
+          - Mode: $MODE
+          - Status: $([ "$MODE" == "controlled_exploit" ] && echo "Executed" || echo "Skipped")
           
           ---
           
@@ -627,30 +646,46 @@ jobs:
 
       - name: Post to Firebase
         if: always()
+        env:
+          FIREBASE_FUNCTION_URL: ${{ secrets.FIREBASE_FUNCTION_URL }}
+          VULNS_FOUND: ${{ needs.vulnerability-scan.outputs.vulns_found || 0 }}
         run: |
-          curl -X POST "${{ secrets.FIREBASE_FUNCTION_URL }}" \
+          # vulns_found stays a string, as the previous hand-written body sent it.
+          jq -n \
+            --arg scan_type "metasploit_exploitation" \
+            --arg scan_id "$SCAN_ID" \
+            --arg client_id "$CLIENT_ID" \
+            --arg target "$TARGET" \
+            --arg mode "$MODE" \
+            --arg ports_scanned "$PORTS" \
+            --arg vulns_found "$VULNS_FOUND" \
+            --arg authorized_by "$GITHUB_ACTOR" \
+            --arg status "completed" \
+            --arg timestamp "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" \
+            '{
+              scan_type: $scan_type,
+              scan_id: $scan_id,
+              client_id: $client_id,
+              target: $target,
+              mode: $mode,
+              ports_scanned: $ports_scanned,
+              vulns_found: $vulns_found,
+              authorized_by: $authorized_by,
+              status: $status,
+              timestamp: $timestamp
+            }' | \
+          curl -X POST "$FIREBASE_FUNCTION_URL" \
             -H "Content-Type: application/json" \
-            -d '{
-              "scan_type": "metasploit_exploitation",
-              "scan_id": "${{ env.SCAN_ID }}",
-              "client_id": "${{ env.CLIENT_ID }}",
-              "target": "${{ env.TARGET }}",
-              "mode": "${{ env.MODE }}",
-              "ports_scanned": "${{ env.PORTS }}",
-              "vulns_found": "${{ needs.vulnerability-scan.outputs.vulns_found || 0 }}",
-              "authorized_by": "${{ github.actor }}",
-              "status": "completed",
-              "timestamp": "'$(date -u +"%Y-%m-%dT%H:%M:%SZ")'"
-            }' || { echo "::error::Failed to post results to the dashboard"; exit 1; }
+            -d @- || { echo "::error::Failed to post results to the dashboard"; exit 1; }
 
       - name: Scan Complete
         run: |
           echo "=============================================="
           echo "🔴 ATTACKSIM PRO - METASPLOIT SCAN COMPLETE"
           echo "=============================================="
-          echo "Target: ${{ env.TARGET }}"
-          echo "Mode: ${{ env.MODE }}"
-          echo "Scan ID: ${{ env.SCAN_ID }}"
+          echo "Target: $TARGET"
+          echo "Mode: $MODE"
+          echo "Scan ID: $SCAN_ID"
           echo "=============================================="
           echo ""
           echo "📥 Download artifacts from the Actions tab"
